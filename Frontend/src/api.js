@@ -2,6 +2,8 @@ import axios from 'axios'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api'
 
+export const googleAuthUrl = `${API_BASE_URL}/auth/google/redirect`
+
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
@@ -24,6 +26,7 @@ export const authApi = {
   register: (data) => api.post('/register', data),
   login: (data) => api.post('/login', data),
   logout: () => api.post('/logout'),
+  me: () => api.get('/user', { timeout: 5000 }),
 }
 
 export const conversationsApi = {

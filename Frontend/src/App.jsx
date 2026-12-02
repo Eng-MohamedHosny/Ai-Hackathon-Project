@@ -1,5 +1,6 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import Auth from './Auth'
+import AuthCallback from './AuthCallback'
 import MessageText from './MessageText'
 import { authApi, conversationsApi, messagesApi } from './api'
 import './App.css'
@@ -29,6 +30,10 @@ function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
     return typeof window !== 'undefined' ? window.innerWidth > 900 : true
   })
+  const [pathname, setPathname] = useState(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  )
+  const [authError, setAuthError] = useState('')
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       const savedTheme = localStorage.getItem('theme')
@@ -50,6 +55,28 @@ function App() {
   const messagesEndRef = useRef(null)
   const searchInputRef = useRef(null)
   const abortRef = useRef(null)
+
+  const navigate = useCallback((path, { replace = false } = {}) => {
+    if (typeof window === 'undefined') return
+    if (replace) {
+      window.history.replaceState({}, '', path)
+    } else {
+      window.history.pushState({}, '', path)
+    }
+    setPathname(window.location.pathname)
+  }, [])
+
+  useEffect(() => {
+    const handlePopState = () => setPathname(window.location.pathname)
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
+  useEffect(() => {
+    if (currentUser && pathname === '/login') {
+      navigate('/', { replace: true })
+    }
+  }, [currentUser, pathname, navigate])
 
   const loadConversations = async () => {
     if (!currentUser) return
@@ -90,6 +117,7 @@ function App() {
   const handleLogin = (user) => {
     setCurrentUser(user)
     localStorage.setItem('sehatek_user', JSON.stringify(user))
+    setAuthError('')
   }
 
   const handleLogout = async () => {
@@ -263,7 +291,7 @@ function App() {
         conversationId = data.id
         setActiveChatId(conversationId)
         setConversations((prev) => [data, ...prev])
-      } catch (err) {
+      } catch {
         setIsTyping(false)
         setMessages((prev) => [
           ...prev,
@@ -351,9 +379,31 @@ function App() {
     ? currentUser.name.split(' ').map((n) => n[0]).join('').slice(0, 2)
     : 'AK'
 
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/'
+  const isAuthCallback = normalizedPath === '/auth/callback'
+
+  // The callback route is public and handled before any auth guard.
+  if (isAuthCallback) {
+    return (
+      <AuthCallback
+        onLogin={handleLogin}
+        onError={setAuthError}
+        navigate={navigate}
+        theme={theme}
+      />
+    )
+  }
+
   // If user is not logged in, render the Auth page
   if (!currentUser) {
-    return <Auth onLogin={handleLogin} theme={theme} toggleTheme={toggleTheme} />
+    return (
+      <Auth
+        onLogin={handleLogin}
+        theme={theme}
+        toggleTheme={toggleTheme}
+        initialError={authError}
+      />
+    )
   }
 
   return (

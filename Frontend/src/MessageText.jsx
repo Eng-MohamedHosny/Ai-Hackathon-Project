@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 
-const URL_REGEX = /(https?:\/\/[^\s<>,;:"'()\[\]]+)/g
+const URL_REGEX = /(https?:\/\/[^\s<>,;:"'()[\]]+)/g
 
 export default function MessageText({ text }) {
   const parts = useMemo(() => {
