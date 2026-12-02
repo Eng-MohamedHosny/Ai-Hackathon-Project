@@ -42,8 +42,8 @@ return [
     ],
 
     'luna' => [
-        'base_url' => env('KIMI_BASE_URL', 'https://hackathon.routerplex.com/v1'),
-        'api_key' => env('KIMI_API_KEY'),
+        'base_url' => env('LUNA_BASE_URL', 'https://hackathon.routerplex.com/v1'),
+        'api_key' => env('LUNA_API_KEY'),
         'model' => env('LUNA_MODEL', 'gpt-5.6-luna'),
     ],
 
@@ -51,5 +51,11 @@ return [
         'client_id' => env('GOOGLE_CLIENT_ID'),
         'client_secret' => env('GOOGLE_CLIENT_SECRET'),
         'redirect' => env('GOOGLE_REDIRECT_URI'),
+    ],
+
+    'turnstile' => [
+        'secret'  => env('TURNSTILE_SECRET_KEY'),
+        'url'     => env('TURNSTILE_VERIFY_URL', 'https://challenges.cloudflare.com/turnstile/v0/siteverify'),
+        'enabled' => env('TURNSTILE_ENABLED', true),
     ],
 ];

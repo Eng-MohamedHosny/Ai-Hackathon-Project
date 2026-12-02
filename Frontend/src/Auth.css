@@ -322,6 +322,20 @@
   margin-top: 0.15rem;
 }
 
+.success-message {
+  display: block;
+  text-align: center;
+  font-size: 0.825rem;
+  font-weight: 600;
+  color: #16a34a;
+  margin-top: 0.15rem;
+}
+
+.app.dark .success-message,
+.auth-page.dark .success-message {
+  color: #4ade80;
+}
+
 /* Extra row (remember me & forgot) */
 .form-extra-row {
   display: flex;

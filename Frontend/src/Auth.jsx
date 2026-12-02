@@ -1,9 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { authApi, googleAuthUrl } from './api'
+import TurnstileWidget from './TurnstileWidget'
 import './Auth.css'
 
+const TURNSTILE_VERIFICATION_ERROR = 'فشل التحقق الأمني، حاول مرة أخرى.'
+const TURNSTILE_LOAD_ERROR =
+  'تعذر تحميل التحقق الأمني، تأكد من اتصالك بالإنترنت وأعد المحاولة.'
+const RATE_LIMIT_ERROR = 'محاولات كثيرة، يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.'
+
 export default function Auth({ onLogin, theme, toggleTheme, initialError = '' }) {
-  const [mode, setMode] = useState('login') // 'login' | 'signup'
+  const [mode, setMode] = useState('login') // 'login' | 'signup' | 'forgot'
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -15,6 +21,18 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [turnstileToken, setTurnstileToken] = useState('')
+  const turnstileRef = useRef(null)
+
+  useEffect(() => {
+    setTurnstileToken('')
+  }, [theme])
+
+  const resetTurnstile = () => {
+    setTurnstileToken('')
+    turnstileRef.current?.reset()
+  }
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
@@ -39,10 +57,12 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
       newErrors.email = 'يرجى إدخال بريد إلكتروني صالح'
     }
 
-    if (!formData.password) {
-      newErrors.password = 'يرجى إدخال كلمة المرور'
-    } else if (formData.password.length < 6) {
-      newErrors.password = 'كلمة المرور يجب أن تكون 6 خانات على الأقل'
+    if (mode !== 'forgot') {
+      if (!formData.password) {
+        newErrors.password = 'يرجى إدخال كلمة المرور'
+      } else if (formData.password.length < 6) {
+        newErrors.password = 'كلمة المرور يجب أن تكون 6 خانات على الأقل'
+      }
     }
 
     if (mode === 'signup') {
@@ -60,9 +80,11 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!validate()) return
+    if (!turnstileToken) return
 
     setIsLoading(true)
     setErrors({})
+    setNotice('')
     try {
       if (mode === 'signup') {
         const { data } = await authApi.register({
@@ -70,6 +92,7 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
           email: formData.email.trim(),
           password: formData.password,
           password_confirmation: formData.confirmPassword,
+          cf_turnstile_token: turnstileToken,
         })
         localStorage.setItem('sehatek_token', data.token)
         onLogin({
@@ -77,10 +100,20 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
           name: data.user.name,
           email: data.user.email,
         })
+      } else if (mode === 'forgot') {
+        const { data } = await authApi.forgotPassword({
+          email: formData.email.trim(),
+          cf_turnstile_token: turnstileToken,
+        })
+        setNotice(
+          data?.message || 'تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك الإلكتروني.'
+        )
+        resetTurnstile()
       } else {
         const { data } = await authApi.login({
           email: formData.email.trim(),
           password: formData.password,
+          cf_turnstile_token: turnstileToken,
         })
         localStorage.setItem('sehatek_token', data.token)
         onLogin({
@@ -90,22 +123,34 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
         })
       }
     } catch (err) {
-      if (err.response?.status === 422) {
+      const status = err.response?.status
+      if (status === 422) {
         const apiErrors = err.response.data.errors || {}
         const mapped = {}
         Object.keys(apiErrors).forEach((key) => {
           mapped[key] = Array.isArray(apiErrors[key]) ? apiErrors[key][0] : apiErrors[key]
         })
-        if (err.response.data.message && !Object.keys(mapped).length) {
+        if (mapped.cf_turnstile_token) {
+          delete mapped.cf_turnstile_token
+          mapped.general = TURNSTILE_VERIFICATION_ERROR
+        } else if (err.response.data.message && !Object.keys(mapped).length) {
           mapped.general = err.response.data.message
         }
         setErrors(mapped)
+      } else if (status === 429) {
+        setErrors({ general: RATE_LIMIT_ERROR })
       } else {
         setErrors({ general: err.response?.data?.message || 'حدث خطأ في الاتصال، حاول مرة أخرى' })
       }
+      resetTurnstile()
     } finally {
       setIsLoading(false)
     }
+  }
+
+  const handleTurnstileError = () => {
+    setTurnstileToken('')
+    setErrors({ general: TURNSTILE_LOAD_ERROR })
   }
 
   const handleGoogleAuth = () => {
@@ -114,8 +159,11 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
   }
 
   const switchMode = (newMode) => {
+    if (newMode === mode) return
+    resetTurnstile()
     setMode(newMode)
     setErrors({})
+    setNotice('')
   }
 
   return (
@@ -162,47 +210,63 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
         {/* Left/Right Interactive Form Card */}
         <div className="auth-card">
           {/* Mode Switcher Tabs */}
-          <div className="auth-tabs" role="tablist">
-            <button
-              type="button"
-              className={`auth-tab ${mode === 'login' ? 'active' : ''}`}
-              onClick={() => switchMode('login')}
-              role="tab"
-              aria-selected={mode === 'login'}
-            >
-              تسجيل الدخول
-            </button>
-            <button
-              type="button"
-              className={`auth-tab ${mode === 'signup' ? 'active' : ''}`}
-              onClick={() => switchMode('signup')}
-              role="tab"
-              aria-selected={mode === 'signup'}
-            >
-              إنشاء حساب جديد
-            </button>
-          </div>
+          {mode !== 'forgot' && (
+            <div className="auth-tabs" role="tablist">
+              <button
+                type="button"
+                className={`auth-tab ${mode === 'login' ? 'active' : ''}`}
+                onClick={() => switchMode('login')}
+                role="tab"
+                aria-selected={mode === 'login'}
+              >
+                تسجيل الدخول
+              </button>
+              <button
+                type="button"
+                className={`auth-tab ${mode === 'signup' ? 'active' : ''}`}
+                onClick={() => switchMode('signup')}
+                role="tab"
+                aria-selected={mode === 'signup'}
+              >
+                إنشاء حساب جديد
+              </button>
+            </div>
+          )}
 
           <div className="auth-card-header">
-            <h2>{mode === 'login' ? 'مرحباً بعودتك إلى صحتك 👋' : 'ابدأ رحلتك الصحية معنا 🩺'}</h2>
+            <h2>
+              {mode === 'login'
+                ? 'مرحباً بعودتك إلى صحتك 👋'
+                : mode === 'forgot'
+                  ? 'استعادة كلمة المرور'
+                  : 'ابدأ رحلتك الصحية معنا 🩺'}
+            </h2>
             <p>
               {mode === 'login'
                 ? 'سجّل دخولك للوصول إلى استشاراتك الطبية الذكية وسجل محادثاتك'
-                : 'أنشئ حسابك المجاني واستمتع برعاية صحية استرشادية على مدار الساعة'}
+                : mode === 'forgot'
+                  ? 'أدخل بريدك الإلكتروني وسنرسل لك رابطاً لإعادة تعيين كلمة المرور'
+                  : 'أنشئ حسابك المجاني واستمتع برعاية صحية استرشادية على مدار الساعة'}
             </p>
           </div>
 
           <form onSubmit={handleSubmit} className="auth-form" noValidate>
-            {/* Full Name field (Only in Sign Up) */}
-{errors.general && (
-          <div className="form-group">
-            <span className="error-message" style={{ display: 'block', textAlign: 'center' }}>
-              {errors.general}
-            </span>
-          </div>
-        )}
+            {notice && (
+              <div className="form-group">
+                <span className="success-message">{notice}</span>
+              </div>
+            )}
 
-        {mode === 'signup' && (
+            {errors.general && (
+              <div className="form-group">
+                <span className="error-message" style={{ display: 'block', textAlign: 'center' }}>
+                  {errors.general}
+                </span>
+              </div>
+            )}
+
+            {/* Full Name field (Only in Sign Up) */}
+            {mode === 'signup' && (
               <div className="form-group">
                 <label htmlFor="auth-name">الاسم الكامل</label>
                 <div className={`input-field-wrapper ${errors.name ? 'error' : ''}`}>
@@ -244,7 +308,8 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
               {errors.email && <span className="error-message">{errors.email}</span>}
             </div>
 
-            {/* Password field */}
+            {/* Password field (Login & Sign Up) */}
+            {mode !== 'forgot' && (
             <div className="form-group">
               <label htmlFor="auth-password">كلمة المرور</label>
               <div className={`input-field-wrapper ${errors.password ? 'error' : ''}`}>
@@ -282,6 +347,7 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
               </div>
               {errors.password && <span className="error-message">{errors.password}</span>}
             </div>
+            )}
 
             {/* Confirm Password field (Only in Sign Up) */}
             {mode === 'signup' && (
@@ -334,38 +400,66 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
                   />
                   <span>تذكرني على هذا الجهاز</span>
                 </label>
-                <a href="#forgot" className="forgot-link" onClick={(e) => { e.preventDefault(); alert('يمكنك استخدام الحساب التجريبي للدخول الفوري'); }}>
+                <a
+                  href="#forgot"
+                  className="forgot-link"
+                  onClick={(e) => {
+                    e.preventDefault()
+                    switchMode('forgot')
+                  }}
+                >
                   نسيت كلمة المرور؟
                 </a>
               </div>
             )}
 
+            {/* Cloudflare Turnstile verification */}
+            <TurnstileWidget
+              key={mode}
+              ref={turnstileRef}
+              theme={theme}
+              onVerify={setTurnstileToken}
+              onExpire={() => setTurnstileToken('')}
+              onError={handleTurnstileError}
+            />
+
             {/* Primary Submit Button */}
-            <button type="submit" className="auth-submit-btn" disabled={isLoading}>
+            <button
+              type="submit"
+              className="auth-submit-btn"
+              disabled={isLoading || !turnstileToken}
+            >
               {isLoading ? (
                 <div className="auth-spinner"></div>
               ) : (
-                <span>{mode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب والمتابعة'}</span>
+                <span>
+                  {mode === 'login'
+                    ? 'تسجيل الدخول'
+                    : mode === 'forgot'
+                      ? 'إرسال رابط إعادة التعيين'
+                      : 'إنشاء الحساب والمتابعة'}
+                </span>
               )}
             </button>
 
-            {/* Divider */}
-            <div className="auth-divider" role="separator" aria-label="أو">
-              <span>أو</span>
-            </div>
+            {/* Divider + Google OAuth (not for password recovery) */}
+            {mode !== 'forgot' && (
+              <>
+                <div className="auth-divider" role="separator" aria-label="أو">
+                  <span>أو</span>
+                </div>
 
-            {/* Google OAuth (full page redirect to the backend) */}
-            <button type="button" className="auth-google-btn" onClick={handleGoogleAuth}>
-              <svg className="google-logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-              </svg>
-              <span>{mode === 'login' ? 'الدخول بحساب جوجل' : 'التسجيل بحساب جوجل'}</span>
-            </button>
-
-
+                <button type="button" className="auth-google-btn" onClick={handleGoogleAuth}>
+                  <svg className="google-logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                  </svg>
+                  <span>{mode === 'login' ? 'الدخول بحساب جوجل' : 'التسجيل بحساب جوجل'}</span>
+                </button>
+              </>
+            )}
           </form>
 
           {/* Footer Switcher Link */}
@@ -375,6 +469,13 @@ export default function Auth({ onLogin, theme, toggleTheme, initialError = '' })
                 ليس لديك حساب؟{' '}
                 <button type="button" className="switch-link-btn" onClick={() => switchMode('signup')}>
                   إنشاء حساب جديد
+                </button>
+              </p>
+            ) : mode === 'forgot' ? (
+              <p>
+                تذكرت كلمة المرور؟{' '}
+                <button type="button" className="switch-link-btn" onClick={() => switchMode('login')}>
+                  العودة لتسجيل الدخول
                 </button>
               </p>
             ) : (

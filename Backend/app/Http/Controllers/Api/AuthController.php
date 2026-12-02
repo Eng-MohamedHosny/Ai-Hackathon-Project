@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Rules\TurnstileRule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -16,6 +18,7 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
             'password' => 'required|string|min:6|confirmed',
+            'cf_turnstile_token' => ['required', new TurnstileRule],
         ]);
 
         $user = User::create([
@@ -31,25 +34,26 @@ class AuthController extends Controller
             'token' => $token,
         ], 201);
     }
-
     public function login(Request $request)
     {
-        $credentials = $request->validate([
-            'email' => 'required|email',
-            'password' => 'required|string',
+        $validated = $request->validate([
+            'email'              => 'required|email',
+            'password'           => 'required|string',
+            'cf_turnstile_token' => ['required', new TurnstileRule],
         ]);
 
-        if (! Auth::attempt($credentials)) {
+        $user = User::where('email', $validated['email'])->first();
+
+        if (! $user || ! $user->password || ! Hash::check($validated['password'], $user->password)) {
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
             ]);
         }
 
-        $user = Auth::user();
         $token = $user->createToken('api-token')->plainTextToken;
 
         return response()->json([
-            'user' => $user,
+            'user'  => $user,
             'token' => $token,
         ]);
     }

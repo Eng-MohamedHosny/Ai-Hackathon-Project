@@ -25,6 +25,7 @@ export default api
 export const authApi = {
   register: (data) => api.post('/register', data),
   login: (data) => api.post('/login', data),
+  forgotPassword: (data) => api.post('/forgot-password', data),
   logout: () => api.post('/logout'),
   me: () => api.get('/user', { timeout: 5000 }),
 }
